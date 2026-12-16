@@ -1,8 +1,8 @@
-# Copyright 2019-2026 Tauri Programme within The Commons Conservancy
+# Copyright 2019-2023 Tauri Programme within The Commons Conservancy
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-License-Identifier: MIT
 
-name: FreeBSD PR validation
+name: FreeBSD updater revalidation
 
 on:
   push:
@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  freebsd:
+  updater:
     if: github.repository == 'vincentkoc/plugins-workspace'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -25,34 +25,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: vincentkoc/plugins-workspace
-          ref: 77853ec2b8f1ec1c4ec903b5c33256c3773968ad
-          path: deep-link
+          ref: c6d2b9ecf0499ceaaaa52b87e548a22873322c45
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: vincentkoc/plugins-workspace
-          ref: ff86e269ce96d319d001afcc83cf48c5d6afb2d5
-          path: updater
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: vincentkoc/plugins-workspace
-          ref: b4068258c71da75f91eed1f945e0be0e9e532a1d
-          path: single-instance
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: vincentkoc/tauri
-          ref: c2c3cfa70d90d24dc2d04f1f49d1f6574c3f0e77
-          path: tauri
-          persist-credentials: false
-      - name: Verify candidate revisions
-        run: |
-          test "$(git -C deep-link rev-parse HEAD)" = 77853ec2b8f1ec1c4ec903b5c33256c3773968ad
-          test "$(git -C updater rev-parse HEAD)" = ff86e269ce96d319d001afcc83cf48c5d6afb2d5
-          test "$(git -C single-instance rev-parse HEAD)" = b4068258c71da75f91eed1f945e0be0e9e532a1d
-          test "$(git -C tauri rev-parse HEAD)" = c2c3cfa70d90d24dc2d04f1f49d1f6574c3f0e77
-      - name: Test current PR heads on FreeBSD
+      - name: Verify candidate revision
+        run: test "$(git rev-parse HEAD)" = c6d2b9ecf0499ceaaaa52b87e548a22873322c45
+      - name: Test updated updater head on FreeBSD
         uses: vmactions/freebsd-vm@8b0f1a8fc0ea0def307835c258940ca358fe6480
         with:
           release: '15.1'
@@ -70,36 +47,12 @@ jobs:
             pkg install -y rust git pkgconf gtk3 webkit2-gtk_41 xdg-utils desktop-file-utils dbus
           run: |
             set -eu
-            root="$PWD"
             export CARGO_BUILD_JOBS=4
-            export CARGO_TARGET_DIR="$root/target"
+            test "$(git -c safe.directory="$PWD" rev-parse HEAD)" = c6d2b9ecf0499ceaaaa52b87e548a22873322c45
             freebsd-version
             rustc --version
             cargo --version
             pkg-config --modversion gtk+-3.0 webkit2gtk-4.1
-
-            result=0
-            check() {
-              directory=$1
-              revision=$2
-              shift 2
-              printf '%s\n' "Checking $directory at $revision"
-              if (cd "$root/$directory" && test "$(git -c safe.directory="$PWD" rev-parse HEAD)" = "$revision" && "$@"); then
-                :
-              else
-                result=1
-              fi
-            }
-
-            check deep-link 77853ec2b8f1ec1c4ec903b5c33256c3773968ad cargo test --locked --package tauri-plugin-deep-link --lib --test xdg_commands --test xdg_unregister -- --nocapture
-            check updater ff86e269ce96d319d001afcc83cf48c5d6afb2d5 cargo test --locked --package tauri-plugin-updater --lib --test bsd -- --nocapture
-            check single-instance b4068258c71da75f91eed1f945e0be0e9e532a1d sh -eu -c '
-              unset DBUS_SESSION_BUS_ADDRESS DBUS_SESSION_BUS_PID
-              cargo test --locked --package tauri-plugin-single-instance --features deep-link --test instance_lock --no-run
-              cargo test --locked --package tauri-plugin-single-instance --features deep-link --test instance_lock -- --skip second_instance --nocapture > "$CARGO_TARGET_DIR/single-instance-without-bus.log" 2>&1
-              cat "$CARGO_TARGET_DIR/single-instance-without-bus.log"
-              grep -q "0 passed; 0 failed; 3 ignored" "$CARGO_TARGET_DIR/single-instance-without-bus.log"
-              timeout -k 5s 180s dbus-run-session -- cargo test --locked --package tauri-plugin-single-instance --features deep-link --test instance_lock -- --ignored --skip second_instance --test-threads=1 --nocapture
-            '
-            check tauri c2c3cfa70d90d24dc2d04f1f49d1f6574c3f0e77 cargo test --locked --package tauri-utils --lib platform::tests -- --nocapture
-            exit "$result"
+            lock_before=$(sha256 -q Cargo.lock)
+            cargo test --locked --package tauri-plugin-updater --lib --test bsd -- --nocapture
+            test "$lock_before" = "$(sha256 -q Cargo.lock)"
